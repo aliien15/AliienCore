@@ -65,8 +65,64 @@ rollbacks, pooled connections, and shutdown. The services run without TLS, also
 checking compatibility with the existing helpers' explicit `useSSL=false`.
 It does not cover TLS certificate validation, failover, or cloud authentication.
 
-GitHub Actions provisions MariaDB 11.4 and MySQL 8.4 and runs both dependency sets.
-It uploads test and coverage reports even on failure. Pre-commit runs formatting and hygiene checks only; Maven tests run in the
-GitHub Actions verification jobs on pull requests and pushes to `main`, or locally
-when you invoke the wrapper explicitly. To install the lightweight hook locally,
-run `pre-commit install`.
+GitHub Actions provisions MariaDB 11.4 and MySQL 8.4 and runs both dependency sets
+on pull requests to `main`. It uploads test and coverage reports even on failure.
+Pushes and manual workflow dispatch run formatting/hygiene checks only. Pre-commit
+also runs formatting and hygiene checks only. To install the lightweight hook
+locally, run `pre-commit install`.
+
+## Minecraft runtime compatibility (pull requests only)
+
+Every PR discovers every published, non-prerelease Paper and Folia version from
+1.21.1 through 26.3, including patch releases. The catalog is queried from
+[PaperMC's downloads service](https://docs.papermc.io/misc/downloads-service/).
+Versions with no published server build cannot be tested: for example, Paper has
+no 1.21.2 build, and the first published Folia build in this range is 1.21.4.
+Failed metadata requests fail the job instead of silently omitting releases.
+
+For each version, CI chooses the newest stable build when available; otherwise
+it tests the newest published build and records its experimental channel. It
+never substitutes a different Minecraft version. A matrix artifact records the
+exact selected versions, build numbers, download URLs, and SHA-256 checksums.
+Java 21 runs the 1.21 releases; Java 25 runs the 26.x releases.
+
+The existing JUnit/jqwik/MockBukkit and database suites run in the verification
+jobs. A separate consumer plugin is compiled once against Paper 1.21.1 using
+Java 21 and shades the just-built framework into its private namespace. The
+same binary then runs inside every selected real server. This catches runtime
+linkage and behavior problems that recompiling against newer APIs could hide.
+
+The real-server probe checks framework initialization/idempotence, listener
+registration, a real global scheduler callback, item names/lore/model data/glow,
+persistent tags, inventory creation and round trips, GUI pagination/fill, YAML
+binding, duration/sound parsing, console messages, and shutdown/reinitialization.
+The server tests complement the existing mocks; they do not replay every JUnit
+case or simulate player clients, GUI clicks, chat, or cross-region concurrency.
+
+Servers use fresh disposable worlds, bind to loopback, and accept the Minecraft
+EULA for the test instance. Downloads must match the published SHA-256. A probe
+failure, wrong runtime/platform, early exit, timeout, or missing result fails the
+job. The final `Minecraft compatibility` check succeeds only when all required
+verification and runtime jobs succeed; it can be selected as a required PR check.
+Logs and probe results are uploaded even on failure. At most four runtime
+jobs run concurrently; newer commits to a PR cancel its obsolete run. None of
+these tests run on ordinary pushes or via pre-commit. Commits to an open PR do
+trigger an updated PR check, as expected.
+
+To inspect the matrix locally:
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
+python3 scripts/minecraft_compatibility.py matrix --output target/compatibility-matrix.json
+```
+
+To build the probe locally after running the normal verification suite:
+
+```sh
+./mvnw --batch-mode --no-transfer-progress -DskipTests -Djacoco.skip=true install
+./mvnw --batch-mode --no-transfer-progress -f compatibility/pom.xml clean package
+```
+
+`python3 scripts/minecraft_compatibility.py run --help` describes how to run one
+JSON matrix row against the packaged probe. Use a fresh directory, an appropriate
+Java runtime, and only disposable data.
