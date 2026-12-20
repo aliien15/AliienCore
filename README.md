@@ -39,7 +39,7 @@ AliienCore's provided drivers are not transitive runtime dependencies.
 | --- | --- | --- |
 | MySQL | `com.mysql:mysql-connector-j:26.10.0` | `com.mysql.cj.jdbc.Driver` |
 | MariaDB | `org.mariadb.jdbc:mariadb-java-client:4.0.0` | `org.mariadb.jdbc.Driver` |
-| SQLite | `org.xerial:sqlite-jdbc:3.54.1.0` | `org.sqlite.JDBC` |
+| SQLite | `org.xerial:sqlite-jdbc:3.55.0.0` | `org.sqlite.JDBC` |
 | H2 | `com.h2database:h2:2.2.224` | `org.h2.Driver` |
 
 Supply only the drivers you use; do not assume a server exposes a compatible
