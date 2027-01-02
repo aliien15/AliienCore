@@ -1,6 +1,7 @@
 package com.aliiensmp.core;
 
 import com.aliiensmp.core.database.DatabaseManager;
+import com.aliiensmp.core.files.FileLogger;
 import com.aliiensmp.core.input.chat.ChatPrompt;
 import com.aliiensmp.core.input.chat.ChatPromptListeners;
 import com.aliiensmp.core.menu.MenuListener;
@@ -89,6 +90,7 @@ public final class AliienCore {
         }
 
         ChatPrompt.shutdown();
+        FileLogger.shutdown();
         DebugUtils.shutdown();
 
         initialized = false;

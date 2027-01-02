@@ -4,7 +4,10 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.aliiensmp.core.AliienCore;
+
 import org.bukkit.plugin.Plugin;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,6 +17,62 @@ import java.util.concurrent.*;
 
 class FileLoggerTest {
     @TempDir Path directory;
+
+    @AfterEach
+    void stopWriter() {
+        FileLogger.shutdown();
+    }
+
+    @Test
+    void shutdownDrainsMultipleBatchesInOrderAndAllowsRestart() throws Exception {
+        FileLogger logger = logger();
+        for (int i = 0; i < 253; i++) {
+            logger.logAsync("event-" + i);
+        }
+
+        AliienCore.shutdown();
+        Path file = directory.resolve("logs.log");
+        var lines = Files.readAllLines(file);
+        assertEquals(253, lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            assertTrue(lines.get(i).endsWith("] event-" + i));
+        }
+
+        logger.logAsync("after restart");
+        FileLogger.shutdown();
+        assertEquals(254, Files.readAllLines(file).size());
+        assertTrue(Files.readAllLines(file).getLast().endsWith("] after restart"));
+    }
+
+    @Test
+    void queuedMessagesKeepTheirDestinationWhenLoggerIsReconfigured() throws Exception {
+        FileLogger logger = logger();
+        logger.logAsync("first");
+        logger.setPath(directory.resolve("nested")).setFileName("other.log").logAsync("second");
+        logger.setEnabled(false);
+        FileLogger.shutdown();
+
+        assertTrue(
+                Files.readAllLines(directory.resolve("logs.log")).getFirst().endsWith("] first"));
+        assertTrue(
+                Files.readAllLines(directory.resolve("nested/other.log"))
+                        .getFirst()
+                        .endsWith("] second"));
+    }
+
+    @Test
+    void failedDestinationDoesNotBlockOtherFiles() throws Exception {
+        Files.createDirectory(directory.resolve("blocked.log"));
+        var logger = logger();
+        logger.setFileName("blocked.log").logAsync("unwritable");
+        logger.setFileName("working.log").logAsync("still written");
+        FileLogger.shutdown();
+
+        assertTrue(
+                Files.readAllLines(directory.resolve("working.log"))
+                        .getFirst()
+                        .endsWith("] still written"));
+    }
 
     private FileLogger logger() {
         Plugin plugin = mock(Plugin.class);
@@ -40,6 +99,7 @@ class FileLoggerTest {
         await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(
                         () -> {
+                            assertTrue(Files.exists(file));
                             var lines = Files.readAllLines(file);
                             assertEquals(40, lines.size());
                             for (int n = 0; n < 40; n++) {
@@ -63,6 +123,8 @@ class FileLoggerTest {
         assertTrue(logger.toggleEnabled());
 
         logger.logAsync("written");
+        await().atMost(Duration.ofSeconds(5))
+                .until(() -> Files.exists(directory.resolve("logs.log")));
         await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(
                         () ->
