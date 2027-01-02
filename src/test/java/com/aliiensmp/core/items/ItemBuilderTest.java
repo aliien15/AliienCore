@@ -3,6 +3,7 @@ package com.aliiensmp.core.items;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.aliiensmp.core.support.BukkitTest;
+import com.aliiensmp.core.utils.ColorUtils;
 
 import net.kyori.adventure.text.Component;
 
@@ -12,6 +13,7 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -57,5 +59,36 @@ class ItemBuilderTest extends BukkitTest {
         assertEquals(5, item.getItemMeta().getCustomModelData());
         assertNull(item.getItemMeta().lore());
         assertDoesNotThrow(() -> new ItemBuilder(Material.AIR).glow(true).name("air").build());
+    }
+
+    @Test
+    void bufferedLoreSnapshotsInputAndSupportsRepeatedBuildsReplacementAndClearing() {
+        var input = new ArrayList<Component>(List.of(Component.text("first")));
+        var builder = new ItemBuilder(Material.STONE).lore(input);
+        input.clear();
+
+        for (int i = 0; i < 100; i++) builder.addLoreLine(Component.text("line " + i));
+        var lines = builder.build().getItemMeta().lore();
+
+        assertEquals(101, lines.size());
+        assertEquals(Component.text("first"), lines.getFirst());
+        assertEquals(Component.text("line 99"), lines.getLast());
+        assertEquals(lines, builder.build().getItemMeta().lore());
+
+        builder.addLoreLine(Component.text("tail"));
+        assertEquals(102, builder.build().getItemMeta().lore().size());
+
+        builder.stringLore(List.of("&aReplaced"))
+                .addLoreLine("next")
+                .addStringLoreLines(List.of("last"));
+
+        assertEquals(
+                ColorUtils.color(List.of("&aReplaced", "next", "last")),
+                builder.build().getItemMeta().lore());
+
+        assertFalse(builder.lore(null).build().getItemMeta().hasLore());
+        assertEquals(
+                List.of(Component.text("again")),
+                builder.addLoreLine(Component.text("again")).build().getItemMeta().lore());
     }
 }

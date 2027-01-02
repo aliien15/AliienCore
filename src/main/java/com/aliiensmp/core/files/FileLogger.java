@@ -1,10 +1,9 @@
 package com.aliiensmp.core.files;
 
-import com.aliiensmp.core.utils.DebugUtils;
-
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -13,17 +12,34 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class FileLogger {
     private static final DateTimeFormatter TIMESTAMP_FORMATTER =
             DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
-    private static final ConcurrentHashMap<String, Object> FILE_LOCKS = new ConcurrentHashMap<>();
-    private Path folderPath;
-    private String fileName = "logs.log";
+    private static final Logger LOGGER = Logger.getLogger(FileLogger.class.getName());
+    private static final int CAPACITY = 8192;
+    private static final int BATCH_SIZE = 100;
+    private static final long FLUSH_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+
+    // All queue and worker state is guarded by QUEUE. File I/O happens outside this lock.
+    private static final ArrayDeque<Entry> QUEUE = new ArrayDeque<>();
+    private static Thread worker;
+    private static boolean draining;
+    private static long dropped;
+
+    private record Entry(Path file, LocalDateTime timestamp, String message, long queuedAt) {}
+
+    private volatile Path folderPath;
+    private volatile String fileName = "logs.log";
     private final AtomicBoolean enabled = new AtomicBoolean(true);
 
     public FileLogger(@NotNull Plugin plugin) {
@@ -98,50 +114,132 @@ public class FileLogger {
     }
 
     /**
-     * Sends a logging message to the desired file (set before calling this method), respecting the
-     * enabled status. This method is run async through a {@link
-     * CompletableFuture#runAsync(Runnable)}
+     * Queues a UTF-8 log line using the current destination and timestamp. The shared writer
+     * batches up to 100 lines, waiting up to 250 ms from the first queued line. When the queue
+     * reaches 8192 pending lines, new messages are dropped and the writer reports the count.
      *
-     * @param message the message to log into the file.
+     * @param message the message to append
      */
     public void logAsync(@NotNull String message) {
-        if (!this.enabled.get()) {
-            return;
+        if (!enabled.get()) return;
+
+        Path file = folderPath.resolve(fileName).toAbsolutePath();
+        LocalDateTime timestamp = LocalDateTime.now();
+
+        synchronized (QUEUE) {
+            if (QUEUE.size() >= CAPACITY) {
+                dropped++;
+                return;
+            }
+
+            QUEUE.addLast(new Entry(file, timestamp, message, System.nanoTime()));
+
+            if (worker == null) {
+                worker =
+                        Thread.ofPlatform()
+                                .daemon()
+                                .name("AliienCore-FileLogger")
+                                .start(FileLogger::runWriter);
+            } else if (QUEUE.size() == 1 || QUEUE.size() == BATCH_SIZE) {
+                QUEUE.notifyAll();
+            }
+        }
+    }
+
+    /** Drains pending writes and stops the shared worker. A later log call starts a new worker. */
+    public static void shutdown() {
+        boolean interrupted = false;
+
+        synchronized (QUEUE) {
+            if (worker == null || worker == Thread.currentThread()) return;
+
+            draining = true;
+            QUEUE.notifyAll();
+
+            while (draining) {
+                try {
+                    QUEUE.wait();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
         }
 
-        CompletableFuture.runAsync(
-                () -> {
-                    final Path targetFile = this.folderPath.resolve(this.fileName);
-                    final String absolutePath = targetFile.toAbsolutePath().toString();
-                    final Object fileLock =
-                            FILE_LOCKS.computeIfAbsent(absolutePath, k -> new Object());
+        if (interrupted) Thread.currentThread().interrupt();
+    }
 
-                    synchronized (fileLock) {
-                        try {
-                            if (!Files.exists(this.folderPath)) {
-                                Files.createDirectories(this.folderPath);
+    private static void runWriter() {
+        while (true) {
+            List<Entry> batch = new ArrayList<>(BATCH_SIZE);
+            long lost;
+
+            synchronized (QUEUE) {
+                try {
+                    if (QUEUE.isEmpty() && !draining) {
+                        QUEUE.wait(30_000);
+                    }
+
+                    while (!draining && !QUEUE.isEmpty() && QUEUE.size() < BATCH_SIZE) {
+                        long remaining =
+                                FLUSH_NANOS - (System.nanoTime() - QUEUE.getFirst().queuedAt());
+
+                        if (remaining <= 0) break;
+                        TimeUnit.NANOSECONDS.timedWait(QUEUE, remaining);
+                    }
+                } catch (InterruptedException e) {
+                    draining = true;
+                }
+
+                if (QUEUE.isEmpty()) {
+                    worker = null;
+                    draining = false;
+                    QUEUE.notifyAll();
+                    return;
+                }
+
+                while (!QUEUE.isEmpty() && batch.size() < BATCH_SIZE) {
+                    batch.add(QUEUE.removeFirst());
+                }
+
+                lost = dropped;
+                dropped = 0;
+            }
+
+            if (lost > 0) LOGGER.warning("FileLogger queue full, dropped " + lost + " messages");
+
+            writeBatch(batch);
+        }
+    }
+
+    private static void writeBatch(List<Entry> batch) {
+        Map<Path, List<Entry>> byFile = new LinkedHashMap<>();
+
+        for (Entry entry : batch) {
+            byFile.computeIfAbsent(entry.file(), ignored -> new ArrayList<>()).add(entry);
+        }
+
+        // Reuse a writer for each destination in this batch, then release it for log rotation.
+        byFile.forEach(
+                (file, entries) -> {
+                    try {
+                        Files.createDirectories(file.getParent());
+
+                        try (BufferedWriter writer =
+                                Files.newBufferedWriter(
+                                        file,
+                                        StandardCharsets.UTF_8,
+                                        StandardOpenOption.CREATE,
+                                        StandardOpenOption.APPEND)) {
+                            for (Entry entry : entries) {
+                                writer.write('[');
+                                writer.write(entry.timestamp().format(TIMESTAMP_FORMATTER));
+                                writer.write("] ");
+                                writer.write(entry.message());
+                                writer.newLine();
                             }
-
-                            final String timeStamp =
-                                    LocalDateTime.now().format(TIMESTAMP_FORMATTER);
-                            final String formattedMessage =
-                                    "[" + timeStamp + "] " + message + System.lineSeparator();
-
-                            Files.writeString(
-                                    targetFile,
-                                    formattedMessage,
-                                    StandardCharsets.UTF_8,
-                                    StandardOpenOption.CREATE,
-                                    StandardOpenOption.APPEND);
-                        } catch (IOException e) {
-                            DebugUtils.send(
-                                    Level.SEVERE,
-                                    "An error occurred while trying to write to %file%: %error%",
-                                    "%file%",
-                                    this.fileName,
-                                    "%error%",
-                                    e.getMessage());
                         }
+                    } catch (IOException | RuntimeException e) {
+                        LOGGER.log(Level.SEVERE, "Failed to append log entries to " + file, e);
                     }
                 });
     }

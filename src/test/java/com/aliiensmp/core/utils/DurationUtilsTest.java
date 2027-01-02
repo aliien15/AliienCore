@@ -1,6 +1,7 @@
 package com.aliiensmp.core.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import net.jqwik.api.ForAll;
@@ -95,5 +96,27 @@ class DurationUtilsTest {
         assertEquals(0, DurationUtils.toTicks((Duration) null));
         assertEquals(0, DurationUtils.toTicks(Duration.ofSeconds(-1)));
         assertEquals(1200, DurationUtils.toTicks("1m"));
+    }
+
+    @Test
+    void parserPreservesMixedUnitsWhitespaceAndUnmatchedInput() {
+        assertEquals(
+                Duration.ofDays(12).plusHours(3).plusMinutes(4).plusSeconds(11),
+                DurationUtils.parse("junk1 2\tD 3H4m5s-6S 13x 8"));
+
+        assertEquals(Duration.ZERO, DurationUtils.parse("123xS 9?M"));
+
+        assertEquals(Duration.ofSeconds(2), DurationUtils.parse("9".repeat(100000) + "x2s"));
+        assertEquals(Duration.ZERO, DurationUtils.parse("9".repeat(100000)));
+    }
+
+    @Test
+    void parserChecksNumericUnitAndTotalOverflow() {
+        assertEquals(Duration.ofSeconds(Long.MAX_VALUE), DurationUtils.parse(Long.MAX_VALUE + "s"));
+
+        assertThrows(
+                NumberFormatException.class, () -> DurationUtils.parse("9223372036854775808s"));
+        assertThrows(ArithmeticException.class, () -> DurationUtils.parse(Long.MAX_VALUE + "d"));
+        assertThrows(ArithmeticException.class, () -> DurationUtils.parse(Long.MAX_VALUE + "s1s"));
     }
 }

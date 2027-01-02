@@ -9,9 +9,13 @@ import org.bukkit.event.inventory.*;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
+import java.util.AbstractList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 class AliienGUITest extends BukkitTest {
@@ -114,5 +118,77 @@ class AliienGUITest extends BukkitTest {
 
         assertEquals(9, gui.getItems().size());
         assertEquals(Material.DIAMOND, gui.getItems().get(0).itemStack().getType());
+    }
+
+    @Test
+    void repeatedBackgroundIsMarkedOncePerOpeningWithIndependentSlots() {
+        var player = server.addPlayer();
+        var gui = new AliienGUI("Menu", 1);
+        var original = Mockito.spy(new ItemStack(Material.GLASS));
+
+        gui.fillAllEmptySlots(original);
+        gui.open(player);
+
+        Mockito.verify(original).clone();
+
+        var inventory = player.getOpenInventory().getTopInventory();
+        assertNotSame(inventory.getItem(0), inventory.getItem(1));
+
+        inventory.getItem(0).setAmount(4);
+        assertEquals(1, inventory.getItem(1).getAmount());
+        assertEquals(1, original.getAmount());
+
+        original.setAmount(3);
+        gui.open(player);
+
+        Mockito.verify(original, Mockito.times(2)).clone();
+        assertEquals(3, player.getOpenInventory().getTopInventory().getItem(0).getAmount());
+    }
+
+    @Test
+    void deepPageReadsOnlyVisibleEntriesWithoutOverflow() {
+        var gui = new AliienGUI("Deep", 1);
+        var reads = new AtomicInteger();
+
+        List<Integer> entries =
+                new AbstractList<>() {
+                    public Integer get(int index) {
+                        assertEquals(Integer.MAX_VALUE - 1, index);
+                        reads.incrementAndGet();
+                        return index;
+                    }
+
+                    public int size() {
+                        return Integer.MAX_VALUE;
+                    }
+                };
+
+        gui.setItems(
+                List.of(3, 5),
+                entries,
+                Integer.MAX_VALUE,
+                i -> ClickableItem.empty(new ItemStack(Material.DIRT)));
+
+        assertEquals(1, reads.get());
+        assertEquals(Set.of(3), gui.getItems().keySet());
+    }
+
+    @Test
+    void linkedPagesSeekOnceAndKeepSlotOrder() {
+        var gui = new AliienGUI("Page", 1);
+
+        var entries =
+                new LinkedList<>(
+                        List.of(Material.DIRT, Material.GLASS, Material.STONE, Material.DIAMOND)) {
+                    @Override
+                    public Material get(int index) {
+                        throw new AssertionError("Indexed linked list access");
+                    }
+                };
+
+        gui.setItems(List.of(5, 2), entries, 2, m -> ClickableItem.empty(new ItemStack(m)));
+
+        assertEquals(Material.STONE, gui.getItems().get(5).itemStack().getType());
+        assertEquals(Material.DIAMOND, gui.getItems().get(2).itemStack().getType());
     }
 }

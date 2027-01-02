@@ -76,6 +76,7 @@ public class AliienGUI {
         Inventory inventory = Bukkit.createInventory(holder, size, coloredTitle);
         holder.setInventory(inventory);
 
+        Map<ItemStack, ItemStack> markedItems = new IdentityHashMap<>();
         for (Map.Entry<Integer, ClickableItem> entry : items.entrySet()) {
             int slot = entry.getKey();
             ClickableItem clickableItem = entry.getValue();
@@ -85,7 +86,9 @@ public class AliienGUI {
 
             ItemStack item = clickableItem.itemStack();
             if (item != null && slot < size) {
-                inventory.setItem(slot, markItem(item));
+                ItemStack markedItem = markedItems.computeIfAbsent(item, this::markItem);
+
+                inventory.setItem(slot, markedItem.clone());
             }
         }
 
@@ -208,12 +211,15 @@ public class AliienGUI {
         final int currentPage =
                 sanitizePage(requestedPage, getTotalPages(slots.size(), entries.size()));
         final int itemsPerPage = slots.size();
-        final int itemsToSkip = (currentPage - 1) * itemsPerPage;
-        List<ClickableItem> itemsToPlace =
-                entries.stream().skip(itemsToSkip).limit(itemsPerPage).map(itemFactory).toList();
+        final int start = (currentPage - 1) * itemsPerPage;
 
-        for (int i = 0; i < itemsToPlace.size(); i++) {
-            setItem(slots.get(i), itemsToPlace.get(i));
+        // Jump directly on array-backed lists and seek only once on linked lists.
+        Iterator<T> page = entries.listIterator(start);
+
+        for (int slot : slots) {
+            if (!page.hasNext()) break;
+
+            setItem(slot, itemFactory.apply(page.next()));
         }
     }
 
@@ -255,10 +261,9 @@ public class AliienGUI {
      * @ensures {@code \result > 0}
      */
     public int getTotalPages(int numberOfSlotsPerPage, int totalNumberOfItem) {
-        return (numberOfSlotsPerPage <= 0)
-                ? 1
-                : Math.max(
-                        1, (totalNumberOfItem + numberOfSlotsPerPage - 1) / numberOfSlotsPerPage);
+        if (numberOfSlotsPerPage <= 0 || totalNumberOfItem <= 0) return 1;
+
+        return 1 + (totalNumberOfItem - 1) / numberOfSlotsPerPage;
     }
 
     /**

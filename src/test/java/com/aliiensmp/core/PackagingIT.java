@@ -16,11 +16,13 @@ class PackagingIT {
             for (String entry :
                     new String[] {
                         "com/aliiensmp/core/AliienCore.class",
+                        "com/aliiensmp/core/lib/caffeine/cache/Caffeine.class",
                         "com/aliiensmp/core/lib/hikari/HikariConfig.class",
                         "com/aliiensmp/core/lib/boostedyaml/YamlDocument.class"
                     }) assertNotNull(jar.getEntry(entry), entry);
             for (String prefix :
                     new String[] {
+                        "com/github/benmanes/caffeine/",
                         "com/zaxxer/hikari/",
                         "dev/dejvokep/boostedyaml/",
                         "org/mariadb/",

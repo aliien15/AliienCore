@@ -29,8 +29,8 @@ Then, add it as a dependency in your plugin's `pom.xml` and shade it:
 ```
 
 All four JDBC drivers (MySQL, MariaDB, SQLite, and H2) are marked `provided`
-and excluded from the AliienCore JAR to keep it small. HikariCP and BoostedYAML
-remain bundled and relocated. Database helpers still support all four backends,
+and excluded from the AliienCore JAR to keep it small. Caffeine, HikariCP, and BoostedYAML
+are bundled and relocated. Database helpers still support all four backends,
 but your plugin must make its chosen driver available at runtime, for example
 through its runtime library configuration or by explicitly shading that driver.
 AliienCore's provided drivers are not transitive runtime dependencies.
@@ -72,7 +72,7 @@ public void onEnable() {
 * **ItemBuilder:** A chainable builder for creating standard and custom items, featuring native support for PersistentDataContainers (PDC), custom model data, and glowing effects. Seamlessly integrates with GUIs via `.buildClickable()`.
 * **Database Manager:** Centralized database handling using HikariCP for connection pooling. Supports SQLite (with forced safe file-locking), MySQL, MariaDB, and H2 (in-memory or file-based). All reads/writes are completely asynchronous and protected with `PreparedStatement` placeholders.
 * **Duration & Time Utilities:** Parse strings like `1d2h30m` cleanly into Java `Duration` objects via regex. Format durations back into highly customizable formats (`SHORT`, `LONG`, `CLOCK`), and safely convert durations or strings directly into server ticks for Folia schedulers.
-* **ColorUtils:** A bulletproof text formatter that flawlessly bridges modern Adventure `MiniMessage` tags (`<red>`) with legacy ampersand codes (`&c`) and hex codes (`&#ffffff`). It globally injects `<!italic>` to override default vanilla text behavior.
+* **ColorUtils:** A bulletproof text formatter that flawlessly bridges modern Adventure `MiniMessage` tags (`<red>`) with legacy ampersand codes (`&c`) and hex codes (`&#ffffff`). It applies `<!italic>` by default. Caffeine caches up to 4,096 formatted messages of 256 characters or fewer. Entries expire after 10 minutes without access.
 * **MessageUtils:** Cleanly send messages with native support for vararg placeholder replacements and MiniMessage parsing.
 * **SoundUtils:** Parse config strings (e.g., `SOUND_KEY:VOLUME:PITCH`) into `CustomSound` records. Natively supports both Bukkit Vanilla Enums and Custom Resource Pack strings, handling all null-safety and playback routing.
 * **Configs:** Generate and manage advanced configuration files easily with native `BoostedYAML` integration. Bind static variables directly to config paths using the `@Key` annotation to instantly map raw values.
