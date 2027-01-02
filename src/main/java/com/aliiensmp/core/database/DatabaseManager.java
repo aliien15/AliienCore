@@ -12,6 +12,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -110,10 +111,104 @@ public class DatabaseManager {
 
                         bindParameters(ps, params);
                         ps.executeUpdate();
-                        return true;
 
+                        return true;
                     } catch (SQLException e) {
                         logFailure("update", query, e);
+                        return false;
+                    }
+                },
+                executor);
+    }
+
+    /**
+     * Executes multiple asynchronous write operations ({@code INSERT}, {@code UPDATE}, {@code
+     * DELETE}) using a single prepared statement and transaction.
+     *
+     * <p>This method is preferred over calling {@link #executeAsync(String, Object...)} repeatedly
+     * when executing the same SQL statement with different parameters, as it reduces asynchronous
+     * task scheduling, connection acquisitions, and transaction overhead.
+     *
+     * <p>Each {@code Object[]} represents one execution of the supplied SQL statement. All
+     * parameter arrays must have the same length and match the number and order of the SQL
+     * placeholders.
+     *
+     * <p>If any operation fails, the entire transaction is rolled back, provided the underlying
+     * database and statements support transactions.
+     *
+     * <p>Example usage:
+     *
+     * <pre>{@code
+     * List<Object[]> parameters = new ArrayList<>();
+     * parameters.add(new Object[]{500, "Aliien"});
+     * parameters.add(new Object[]{1200, "Steve"});
+     * parameters.add(new Object[]{750, "Alex"});
+     *
+     * database.executeBatchAsync(
+     *         "UPDATE players SET balance = ? WHERE name = ?",
+     *         parameters
+     * );
+     * }</pre>
+     *
+     * @param query the SQL statement using '?' parameter placeholders
+     * @param parameterSets the list of positional parameter arrays to execute
+     * @return a {@link CompletableFuture} yielding {@code true} if the batch was successfully
+     *     committed or the supplied list was empty and the database executor was available, or
+     *     {@code false} if an error occurred or the database was not initialized
+     * @apiNote The supplied list, its parameter arrays, and their mutable contents must not be
+     *     modified until the returned {@link CompletableFuture} has completed.
+     * @see #executeAsync(String, Object...)
+     */
+    @NotNull
+    public CompletableFuture<Boolean> executeBatchAsync(
+            @NotNull String query, @NotNull List<Object[]> parameterSets) {
+
+        ExecutorService executor = getAsyncExecutor();
+        if (executor == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+
+        if (parameterSets.isEmpty()) {
+            return CompletableFuture.completedFuture(true);
+        }
+
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try (Connection conn = getConnection()) {
+                        conn.setAutoCommit(false);
+
+                        try {
+                            try (PreparedStatement ps = conn.prepareStatement(query)) {
+                                int expectedLength = parameterSets.getFirst().length;
+
+                                for (Object[] params : parameterSets) {
+                                    if (params.length != expectedLength) {
+                                        throw new IllegalArgumentException(
+                                                "Inconsistent batch parameter count.");
+                                    }
+
+                                    ps.clearParameters();
+                                    bindParameters(ps, params);
+                                    ps.addBatch();
+                                }
+
+                                ps.executeBatch();
+                            }
+
+                            conn.commit();
+                            return true;
+
+                        } catch (SQLException | RuntimeException e) {
+                            try {
+                                conn.rollback();
+                            } catch (SQLException rollbackException) {
+                                e.addSuppressed(rollbackException);
+                            }
+
+                            throw e;
+                        }
+                    } catch (SQLException | RuntimeException e) {
+                        logFailure("batch update", query, e);
                         return false;
                     }
                 },
