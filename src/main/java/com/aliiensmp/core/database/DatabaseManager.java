@@ -12,6 +12,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -29,6 +30,7 @@ public class DatabaseManager {
 
     private static final Logger LOGGER = Logger.getLogger(DatabaseManager.class.getName());
     private static final AtomicInteger THREAD_COUNTER = new AtomicInteger(1);
+    private static final int BATCH_SIZE = 1000;
     private static final int MAX_ASYNC_THREADS = 32;
 
     private volatile HikariDataSource dataSource;
@@ -122,8 +124,21 @@ public class DatabaseManager {
     }
 
     /**
+     * Convenience overload of {@link #executeBatchAsync(String, List)} for individual parameter
+     * arrays. Keep the arrays and their contents unchanged until the future completes.
+     *
+     * @param query SQL statement shared by all rows
+     * @param parameterSets one array per execution
+     * @return the batch completion result
+     */
+    public CompletableFuture<Boolean> executeBatchAsync(
+            @NotNull String query, @NotNull Object[]... parameterSets) {
+        return executeBatchAsync(query, Arrays.asList(parameterSets));
+    }
+
+    /**
      * Executes multiple asynchronous write operations ({@code INSERT}, {@code UPDATE}, {@code
-     * DELETE}) using a single prepared statement and transaction.
+     * DELETE}) in chunks of up to 1000 rows using one prepared statement and one transaction.
      *
      * <p>This method is preferred over calling {@link #executeAsync(String, Object...)} repeatedly
      * when executing the same SQL statement with different parameters, as it reduces asynchronous
@@ -181,6 +196,9 @@ public class DatabaseManager {
                             try (PreparedStatement ps = conn.prepareStatement(query)) {
                                 int expectedLength = parameterSets.getFirst().length;
 
+                                // Limit driver memory while keeping every chunk in one transaction.
+                                int pending = 0;
+
                                 for (Object[] params : parameterSets) {
                                     if (params.length != expectedLength) {
                                         throw new IllegalArgumentException(
@@ -190,12 +208,19 @@ public class DatabaseManager {
                                     ps.clearParameters();
                                     bindParameters(ps, params);
                                     ps.addBatch();
+
+                                    if (++pending == BATCH_SIZE) {
+                                        ps.executeBatch();
+                                        ps.clearBatch();
+                                        pending = 0;
+                                    }
                                 }
 
-                                ps.executeBatch();
+                                if (pending > 0) ps.executeBatch();
                             }
 
                             conn.commit();
+
                             return true;
 
                         } catch (SQLException | RuntimeException e) {

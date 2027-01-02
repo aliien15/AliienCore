@@ -125,6 +125,7 @@ public class FileLogger {
 
         Path file = folderPath.resolve(fileName).toAbsolutePath();
         LocalDateTime timestamp = LocalDateTime.now();
+
         synchronized (QUEUE) {
             if (QUEUE.size() >= CAPACITY) {
                 dropped++;
@@ -132,6 +133,7 @@ public class FileLogger {
             }
 
             QUEUE.addLast(new Entry(file, timestamp, message, System.nanoTime()));
+
             if (worker == null) {
                 worker =
                         Thread.ofPlatform()
@@ -147,10 +149,13 @@ public class FileLogger {
     /** Drains pending writes and stops the shared worker. A later log call starts a new worker. */
     public static void shutdown() {
         boolean interrupted = false;
+
         synchronized (QUEUE) {
             if (worker == null || worker == Thread.currentThread()) return;
+
             draining = true;
             QUEUE.notifyAll();
+
             while (draining) {
                 try {
                     QUEUE.wait();
@@ -159,6 +164,7 @@ public class FileLogger {
                 }
             }
         }
+
         if (interrupted) Thread.currentThread().interrupt();
     }
 
@@ -166,14 +172,17 @@ public class FileLogger {
         while (true) {
             List<Entry> batch = new ArrayList<>(BATCH_SIZE);
             long lost;
+
             synchronized (QUEUE) {
                 try {
                     if (QUEUE.isEmpty() && !draining) {
                         QUEUE.wait(30_000);
                     }
+
                     while (!draining && !QUEUE.isEmpty() && QUEUE.size() < BATCH_SIZE) {
                         long remaining =
                                 FLUSH_NANOS - (System.nanoTime() - QUEUE.getFirst().queuedAt());
+
                         if (remaining <= 0) break;
                         TimeUnit.NANOSECONDS.timedWait(QUEUE, remaining);
                     }
@@ -187,20 +196,24 @@ public class FileLogger {
                     QUEUE.notifyAll();
                     return;
                 }
+
                 while (!QUEUE.isEmpty() && batch.size() < BATCH_SIZE) {
                     batch.add(QUEUE.removeFirst());
                 }
+
                 lost = dropped;
                 dropped = 0;
             }
 
             if (lost > 0) LOGGER.warning("FileLogger queue full, dropped " + lost + " messages");
+
             writeBatch(batch);
         }
     }
 
     private static void writeBatch(List<Entry> batch) {
         Map<Path, List<Entry>> byFile = new LinkedHashMap<>();
+
         for (Entry entry : batch) {
             byFile.computeIfAbsent(entry.file(), ignored -> new ArrayList<>()).add(entry);
         }
@@ -210,6 +223,7 @@ public class FileLogger {
                 (file, entries) -> {
                     try {
                         Files.createDirectories(file.getParent());
+
                         try (BufferedWriter writer =
                                 Files.newBufferedWriter(
                                         file,

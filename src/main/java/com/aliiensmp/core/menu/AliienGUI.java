@@ -212,10 +212,14 @@ public class AliienGUI {
                 sanitizePage(requestedPage, getTotalPages(slots.size(), entries.size()));
         final int itemsPerPage = slots.size();
         final int start = (currentPage - 1) * itemsPerPage;
-        final int end = start + Math.min(itemsPerPage, entries.size() - start);
 
-        for (int i = start; i < end; i++) {
-            setItem(slots.get(i - start), itemFactory.apply(entries.get(i)));
+        // Jump directly on array-backed lists and seek only once on linked lists.
+        Iterator<T> page = entries.listIterator(start);
+
+        for (int slot : slots) {
+            if (!page.hasNext()) break;
+
+            setItem(slot, itemFactory.apply(page.next()));
         }
     }
 
@@ -257,10 +261,9 @@ public class AliienGUI {
      * @ensures {@code \result > 0}
      */
     public int getTotalPages(int numberOfSlotsPerPage, int totalNumberOfItem) {
-        return (numberOfSlotsPerPage <= 0)
-                ? 1
-                : Math.max(
-                        1, (totalNumberOfItem + numberOfSlotsPerPage - 1) / numberOfSlotsPerPage);
+        if (numberOfSlotsPerPage <= 0 || totalNumberOfItem <= 0) return 1;
+
+        return 1 + (totalNumberOfItem - 1) / numberOfSlotsPerPage;
     }
 
     /**

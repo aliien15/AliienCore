@@ -50,19 +50,33 @@ class DatabaseManagerIT {
                                     1)
                             .get(15, TimeUnit.SECONDS));
 
+            String insert = "INSERT INTO aliien_entries VALUES (?, ?)";
+
+            assertFalse(
+                    db.executeBatchAsync(
+                                    insert,
+                                    new Object[] {2, "rollback"},
+                                    new Object[] {1, "duplicate"})
+                            .get(15, TimeUnit.SECONDS));
+
+            assertTrue(
+                    db.executeBatchAsync(
+                                    insert, new Object[] {2, "committed"}, new Object[] {3, null})
+                            .get(15, TimeUnit.SECONDS));
+
             try (var connection = db.getConnection()) {
                 connection.setAutoCommit(false);
 
                 try (var statement =
                         connection.prepareStatement(
-                                "INSERT INTO aliien_entries VALUES (2, 'rollback')")) {
+                                "INSERT INTO aliien_entries VALUES (4, 'rollback')")) {
                     statement.executeUpdate();
                 }
                 connection.rollback();
             }
 
             assertEquals(
-                    1,
+                    3,
                     db.queryAsync(
                                     "SELECT COUNT(*) FROM aliien_entries",
                                     rs -> {

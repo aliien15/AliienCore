@@ -29,6 +29,9 @@ public class ItemBuilder {
     /** The ItemMeta containing the item's display and behavior data. */
     private final ItemMeta meta;
 
+    private List<Component> lore;
+    private boolean loreChanged;
+
     /**
      * Constructs a new ItemBuilder with the specified material.
      *
@@ -79,8 +82,10 @@ public class ItemBuilder {
      */
     public ItemBuilder lore(@Nullable List<Component> lore) {
         if (this.meta != null) {
-            this.meta.lore(lore);
+            this.lore = lore == null ? null : new ArrayList<>(lore);
+            loreChanged = true;
         }
+
         return this;
     }
 
@@ -102,11 +107,14 @@ public class ItemBuilder {
      * @return The current ItemBuilder instance for chaining.
      */
     public ItemBuilder addLoreLine(@Nullable Component line) {
-        if (line == null) {
-            return this;
-        }
+        if (line == null || meta == null) return this;
 
-        return addLoreLines(List.of(line));
+        if (lore == null) lore = new ArrayList<>();
+
+        lore.add(line);
+        loreChanged = true;
+
+        return this;
     }
 
     /**
@@ -120,29 +128,8 @@ public class ItemBuilder {
             return this;
         }
 
-        List<Component> existingLore = this.meta.lore();
-        List<Component> lore =
-                existingLore == null
-                        ? new ArrayList<>(lines.size())
-                        : new ArrayList<>(existingLore.size() + lines.size());
+        for (Component line : lines) addLoreLine(line);
 
-        if (existingLore != null) {
-            lore.addAll(existingLore);
-        }
-
-        int initialSize = lore.size();
-        lines.forEach(
-                line -> {
-                    if (line != null) {
-                        lore.add(line);
-                    }
-                });
-
-        if (lore.size() == initialSize) {
-            return this;
-        }
-
-        this.meta.lore(lore);
         return this;
     }
 
@@ -246,7 +233,15 @@ public class ItemBuilder {
      * @return The fully constructed ItemStack.
      */
     public ItemStack build() {
-        if (this.meta != null) this.item.setItemMeta(this.meta);
+        if (meta != null) {
+            if (loreChanged) {
+                meta.lore(lore);
+                loreChanged = false;
+            }
+
+            item.setItemMeta(meta);
+        }
+
         return this.item;
     }
 }

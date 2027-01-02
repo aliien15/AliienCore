@@ -14,6 +14,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.concurrent.*;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 class FileLoggerTest {
     @TempDir Path directory;
@@ -133,5 +137,58 @@ class FileLoggerTest {
                                                 .endsWith("written" + System.lineSeparator())));
 
         assertThrows(IllegalArgumentException.class, () -> logger.setFileName("  "));
+    }
+
+    @Test
+    void fullQueueDropsNewestMessagesAndReportsTheCount() throws Exception {
+        // Pause the worker on an I/O error so queue capacity is deterministic even on fast disks.
+        var paused = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var errors = Logger.getLogger(FileLogger.class.getName());
+        var handler = mock(Handler.class);
+
+        doAnswer(
+                        call -> {
+                            LogRecord record = call.getArgument(0);
+
+                            if (record.getLevel() == Level.SEVERE) {
+                                paused.countDown();
+                                resume.await(10, TimeUnit.SECONDS);
+                            }
+
+                            return null;
+                        })
+                .when(handler)
+                .publish(any());
+
+        errors.addHandler(handler);
+
+        try {
+            Files.createDirectory(directory.resolve("blocked.log"));
+            var logger = logger();
+            logger.setFileName("blocked.log").logAsync("pause");
+            assertTrue(paused.await(5, TimeUnit.SECONDS));
+
+            logger.setFileName("burst.log");
+            for (int i = 0; i < 8195; i++) logger.logAsync("event-" + i);
+
+            resume.countDown();
+            FileLogger.shutdown();
+
+            var lines = Files.readAllLines(directory.resolve("burst.log"));
+            assertEquals(8192, lines.size());
+            assertTrue(lines.getLast().endsWith("] event-8191"));
+
+            verify(handler)
+                    .publish(
+                            argThat(
+                                    record ->
+                                            record.getLevel() == Level.WARNING
+                                                    && record.getMessage()
+                                                            .contains("dropped 3 messages")));
+        } finally {
+            resume.countDown();
+            errors.removeHandler(handler);
+        }
     }
 }

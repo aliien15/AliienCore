@@ -8,6 +8,7 @@
 
     <properties>
         <java.version>21</java.version>
+        <caffeine.version>3.3.1</caffeine.version>
         <hikari.version>7.1.0</hikari.version>
         <mariadb.version>4.0.0</mariadb.version>
         <h2.version>2.2.224</h2.version>
@@ -131,6 +132,10 @@
                             </transformers>
                             <relocations>
                                 <relocation>
+                                    <pattern>com.github.benmanes.caffeine</pattern>
+                                    <shadedPattern>com.aliiensmp.core.lib.caffeine</shadedPattern>
+                                </relocation>
+                                <relocation>
                                     <pattern>com.zaxxer.hikari</pattern>
                                     <shadedPattern>com.aliiensmp.core.lib.hikari</shadedPattern>
                                 </relocation>
@@ -182,6 +187,11 @@
             <artifactId>placeholderapi</artifactId>
             <version>2.12.3</version>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+            <version>${caffeine.version}</version>
         </dependency>
         <dependency>
             <groupId>com.zaxxer</groupId>

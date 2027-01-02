@@ -16,6 +16,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -101,10 +103,78 @@ class DatabaseManagerTest {
 
         assertThrows(SQLException.class, db::getConnection);
         assertFalse(db.executeAsync("SELECT 1").get());
+        assertFalse(db.executeBatchAsync("INSERT INTO entries VALUES (?)", List.of()).get());
         assertNull(db.queryAsync("SELECT 1", rs -> 1).get());
 
         db.disconnect();
         db.disconnect();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"h2", "sqlite"})
+    void batchesCommitAndRollBackAcrossChunks(String backend) throws Exception {
+        DatabaseManager db = new DatabaseManager();
+
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(
+                backend.equals("sqlite")
+                        ? "jdbc:sqlite::memory:"
+                        : "jdbc:h2:mem:" + UUID.randomUUID());
+        config.setMaximumPoolSize(1);
+
+        try {
+            db.connect(config);
+
+            assertTrue(
+                    db.executeAsync("CREATE TABLE entries (id INT PRIMARY KEY, label VARCHAR(100))")
+                            .get(5, TimeUnit.SECONDS));
+
+            String sql = "INSERT INTO entries VALUES (?, ?)";
+
+            assertTrue(db.executeBatchAsync(sql, List.of()).get(5, TimeUnit.SECONDS));
+            assertTrue(
+                    db.executeBatchAsync(sql, new Object[] {1, null}, new Object[] {2, "O'Brien ☃"})
+                            .get(5, TimeUnit.SECONDS));
+
+            List<Object[]> rows = new ArrayList<>();
+            for (int i = 3; i <= 1002; i++) rows.add(new Object[] {i, "value"});
+
+            rows.add(new Object[] {1, "duplicate"});
+            assertFalse(db.executeBatchAsync(sql, rows).get(10, TimeUnit.SECONDS));
+            assertEquals(2, rowCount(db));
+
+            rows.set(1000, new Object[] {1003});
+            assertFalse(db.executeBatchAsync(sql, rows).get(10, TimeUnit.SECONDS));
+            assertEquals(2, rowCount(db));
+
+            rows.set(1000, new Object[] {1003, "tail"});
+            assertTrue(db.executeBatchAsync(sql, rows).get(10, TimeUnit.SECONDS));
+            assertEquals(1003, rowCount(db));
+
+            assertTrue(db.executeAsync(sql, 1004, "regular").get(5, TimeUnit.SECONDS));
+
+            try (var conn = db.getConnection();
+                    var ps = conn.prepareStatement("SELECT label FROM entries ORDER BY id");
+                    var result = ps.executeQuery()) {
+                assertTrue(conn.getAutoCommit());
+                assertTrue(result.next());
+                assertNull(result.getString(1));
+
+                assertTrue(result.next());
+                assertEquals("O'Brien ☃", result.getString(1));
+            }
+        } finally {
+            db.disconnect();
+        }
+    }
+
+    private int rowCount(DatabaseManager db) throws SQLException {
+        try (var conn = db.getConnection();
+                var ps = conn.prepareStatement("SELECT COUNT(*) FROM entries");
+                var result = ps.executeQuery()) {
+            assertTrue(result.next());
+            return result.getInt(1);
+        }
     }
 
     @Property(tries = 60)

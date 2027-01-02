@@ -78,8 +78,7 @@ public final class MessageUtils {
     }
 
     /**
-     * Broadcasts a fully formatted message to all online players and the console. Utilizes the
-     * existing send method to ensure PAPI placeholders are parsed per-player.
+     * Broadcasts to all online players and the console, resolving PAPI placeholders per player.
      *
      * @param prefix The plugin's prefix (can be empty or null).
      * @param message The raw message string.
@@ -90,8 +89,8 @@ public final class MessageUtils {
     }
 
     /**
-     * Broadcasts a fully formatted message certain online players and the console. Utilizes the
-     * existing send method to ensure PAPI placeholders are parsed per-player.
+     * Broadcasts to selected players and the console. Shares the formatted component unless
+     * PlaceholderAPI can personalize the message or prefix.
      *
      * @param prefix The plugin's prefix (can be empty or null).
      * @param message The raw message string.
@@ -105,13 +104,21 @@ public final class MessageUtils {
         if (message == null || message.isEmpty()) return;
 
         Predicate<Player> playerFilter = filter != null ? filter : player -> true;
-        String finalMessage = applyPlaceholders(message, placeholders);
 
-        Bukkit.getOnlinePlayers().stream()
-                .filter(playerFilter)
-                .forEach(player -> sendResolved(player, prefix, finalMessage));
+        String fullMessage =
+                (prefix == null ? "" : prefix) + applyPlaceholders(message, placeholders);
 
-        sendResolved(Bukkit.getConsoleSender(), prefix, finalMessage);
+        Component shared = ColorUtils.color(fullMessage);
+        boolean personalized = canApplyPAPI(fullMessage);
+
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (!playerFilter.test(player)) continue;
+
+            String resolved = personalized ? resolvePAPI(player, fullMessage) : fullMessage;
+            player.sendMessage(fullMessage.equals(resolved) ? shared : ColorUtils.color(resolved));
+        }
+
+        Bukkit.getConsoleSender().sendMessage(shared);
     }
 
     /**
@@ -246,15 +253,17 @@ public final class MessageUtils {
      * original text if PAPI is not installed if it's not in the main thread.
      */
     private static String applyPAPI(Player player, String text) {
-        if (PLACEHOLDER_METHOD == null
-                || !Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            return text;
-        }
+        return canApplyPAPI(text) ? resolvePAPI(player, text) : text;
+    }
 
-        if (!Bukkit.isPrimaryThread()) {
-            return text;
-        }
+    private static boolean canApplyPAPI(String text) {
+        return text.indexOf('%') >= 0
+                && PLACEHOLDER_METHOD != null
+                && Bukkit.isPrimaryThread()
+                && Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI");
+    }
 
+    private static String resolvePAPI(Player player, String text) {
         try {
             return (String) PLACEHOLDER_METHOD.invoke(null, player, text);
         } catch (IllegalAccessException

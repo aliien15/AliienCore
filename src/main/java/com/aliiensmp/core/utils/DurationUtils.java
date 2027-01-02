@@ -3,47 +3,58 @@ package com.aliiensmp.core.utils;
 import org.jetbrains.annotations.NotNull;
 
 import java.time.Duration;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class DurationUtils {
 
-    private static final Pattern DURATION_PATTERN = Pattern.compile("(\\d+)([dhms])");
-    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
-
     /**
-     * Converts a String input of a time (such as, for example, "3d 12h 7m 4s") into a Duration
-     * object
+     * Parses days, hours, minutes and seconds, ignoring ASCII whitespace and unmatched text.
      *
-     * @param input the String input to convert
-     * @return the input converted
+     * @throws NumberFormatException if a matched number exceeds the range of a long
+     * @throws ArithmeticException if the combined seconds overflow
      */
     public static @NotNull Duration parse(String input) {
-        if (input == null || input.isBlank()) {
-            return Duration.ZERO;
-        }
+        if (input == null || input.isEmpty()) return Duration.ZERO;
 
-        // Clean up the input string (lowercase and remove spaces)
-        String cleanInput = WHITESPACE_PATTERN.matcher(input.toLowerCase()).replaceAll("");
-        Matcher matcher = DURATION_PATTERN.matcher(cleanInput);
+        long seconds = 0;
+        long amount = 0;
+        boolean overflow = false;
 
-        Duration totalDuration = Duration.ZERO;
-        boolean foundMatches = false;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
 
-        while (matcher.find()) {
-            foundMatches = true;
-            long amount = Long.parseLong(matcher.group(1));
-            String unit = matcher.group(2);
+            if (c == ' ' || (c >= '\t' && c <= '\r')) continue;
 
-            switch (unit) {
-                case "d" -> totalDuration = totalDuration.plusDays(amount);
-                case "h" -> totalDuration = totalDuration.plusHours(amount);
-                case "m" -> totalDuration = totalDuration.plusMinutes(amount);
-                case "s" -> totalDuration = totalDuration.plusSeconds(amount);
+            if (c >= '0' && c <= '9') {
+                int digit = c - '0';
+
+                // Only report overflow if this run of digits actually ends in a unit.
+                if (amount > (Long.MAX_VALUE - digit) / 10) overflow = true;
+                else amount = amount * 10 + digit;
+
+                continue;
             }
+
+            int multiplier =
+                    switch (c) {
+                        case 'd', 'D' -> 86400;
+                        case 'h', 'H' -> 3600;
+                        case 'm', 'M' -> 60;
+                        case 's', 'S' -> 1;
+                        default -> 0;
+                    };
+
+            if (multiplier != 0) {
+                if (overflow)
+                    throw new NumberFormatException("Duration amount exceeds Long.MAX_VALUE");
+
+                seconds = Math.addExact(seconds, Math.multiplyExact(amount, multiplier));
+            }
+
+            amount = 0;
+            overflow = false;
         }
 
-        return foundMatches ? totalDuration : Duration.ZERO;
+        return Duration.ofSeconds(seconds);
     }
 
     /**

@@ -2,6 +2,9 @@ package com.aliiensmp.core.utils;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import net.jqwik.api.ForAll;
@@ -11,7 +14,9 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 
 class ColorUtilsTest {
 
@@ -116,7 +121,55 @@ class ColorUtilsTest {
         assertEquals(ColorUtils.color("&cFirst"), colored.get(0));
         assertEquals(Component.empty(), colored.get(1));
 
-        org.junit.jupiter.api.Assertions.assertThrows(
-                UnsupportedOperationException.class, () -> colored.add(Component.empty()));
+        assertThrows(UnsupportedOperationException.class, () -> colored.add(Component.empty()));
+    }
+
+    @Test
+    void cacheReusesEqualText() {
+        String key = "&6<bold>rare label</bold>";
+        Component first = ColorUtils.color(key);
+
+        assertSame(first, ColorUtils.color(new String(key)));
+    }
+
+    @Test
+    void cacheExpiresAfterTenIdleMinutesAndRefreshesOnAccess() {
+        var clock = new AtomicLong();
+        var cache = ColorUtils.createCache(clock::get);
+        String key = "&aShop";
+        Component first = cache.get(key);
+
+        clock.addAndGet(Duration.ofMinutes(9).toNanos());
+        assertSame(first, cache.get(key));
+
+        clock.addAndGet(Duration.ofMinutes(9).toNanos());
+        assertSame(first, cache.get(key));
+
+        clock.addAndGet(Duration.ofMinutes(10).toNanos());
+        Component refreshed = cache.get(key);
+
+        assertEquals(first, refreshed);
+        assertNotSame(first, refreshed);
+    }
+
+    @Test
+    void cacheBoundsTheNumberOfDistinctMessages() {
+        var cache = ColorUtils.createCache(() -> 0L);
+
+        for (int i = 0; i < 4200; i++) cache.get("message " + i);
+
+        cache.cleanUp();
+
+        assertEquals(4096L, cache.estimatedSize());
+    }
+
+    @Test
+    void longMessagesBypassTheCache() {
+        String text = "&b" + "x".repeat(256);
+        var first = ColorUtils.color(text);
+        var second = ColorUtils.color(text);
+
+        assertEquals(first, second);
+        assertNotSame(first, second);
     }
 }

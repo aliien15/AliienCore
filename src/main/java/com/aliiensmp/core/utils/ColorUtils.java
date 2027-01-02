@@ -1,11 +1,16 @@
 package com.aliiensmp.core.utils;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.LoadingCache;
+import com.github.benmanes.caffeine.cache.Ticker;
+
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -19,7 +24,18 @@ public final class ColorUtils {
     private static final char SECTION_CHAR = '\u00A7';
     private static final String DEFAULT_STYLE_PREFIX = "<!italic>";
 
+    private static final int MAX_CACHED_LENGTH = 256;
+    private static final LoadingCache<String, Component> CACHE = createCache(Ticker.systemTicker());
+
     private ColorUtils() {}
+
+    static LoadingCache<String, Component> createCache(Ticker ticker) {
+        return Caffeine.newBuilder()
+                .maximumSize(4096)
+                .expireAfterAccess(Duration.ofMinutes(10))
+                .ticker(ticker)
+                .build(ColorUtils::parse);
+    }
 
     /**
      * Converts a raw string containing MiniMessage tags, legacy color codes, or hex codes into the
@@ -36,6 +52,12 @@ public final class ColorUtils {
             return Component.empty();
         }
 
+        if (text.length() > MAX_CACHED_LENGTH) return parse(text);
+
+        return CACHE.get(text);
+    }
+
+    private static Component parse(String text) {
         return MM.deserialize(DEFAULT_STYLE_PREFIX + translateLegacyFormatting(text));
     }
 
@@ -63,7 +85,7 @@ public final class ColorUtils {
      * (<white></white> or <#ffffff></#ffffff>)
      *
      * @param text The text to be converted
-     * @return The text converted, or the originak text is there is nothing to convert
+     * @return The text converted, or the original text is there is nothing to convert
      */
     public static @NotNull String translateLegacyFormatting(@NotNull String text) {
         if (text.indexOf('&') < 0 && text.indexOf(SECTION_CHAR) < 0) {
